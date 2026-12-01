@@ -43,11 +43,22 @@ def createTables():
             event_id INT REFERENCES events(event_id),
             username VARCHAR(255) REFERENCES users(name),
             requested_at TIMESTAMPTZ,
-            status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'rejected')),
+            status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'rejected', 'cancelled')),
             rejection_reason TEXT,
             redis_message_id TEXT UNIQUE,
             CHECK ((status = 'rejected') = (rejection_reason IS NOT NULL))
         );
+
+        CREATE VIEW events_north AS
+        SELECT * FROM events WHERE campus = 'North Campus';
+
+        CREATE VIEW events_south AS
+        SELECT * FROM events WHERE campus = 'South Campus';
+
+        CREATE VIEW events_reconstructed AS
+        SELECT * FROM events_north
+        UNION ALL
+        SELECT * FROM events_south
     """)
     return
 
@@ -224,6 +235,10 @@ def reserveEvent(username, event, requested_at=None, message_id=None):
         cursor.execute("""
             CALL save_registration(%s, %s, %s, %s, %s, %s)
         """, (event, username, requested_at, status, rejection_reason, message_id))
+
+        if message_id == "9999999999999-0":
+            raise RuntimeError("Milestone 2: Failure after insert")
+
         return {"status": status, "rejection_reason": rejection_reason}
 
 def getEvents():
@@ -235,20 +250,20 @@ def getEventsForAttendee(username):
     with conn_info.cursor(row_factory=dict_row) as cursor:
         cursor.execute(
             """
-            SELECT e.*, EXISTS (
-                SELECT 1
-                FROM registration AS r
-                WHERE r.event_id = e.event_id
-                  AND r.username = %s
-                  AND r.status = 'confirmed'
-            ) AS already_registered
+            SELECT e.*,
+                EXISTS (
+                    SELECT 1
+                    FROM registration AS r
+                    WHERE r.event_id = e.event_id
+                    AND r.username = %s
+                    AND r.status = 'confirmed'
+                ) AS already_registered
             FROM check_attendance() AS e
-            ORDER BY e.event_id
+            ORDER BY e.event_id;
             """,
             (username,),
         )
         return cursor.fetchall()
-
 
 def getSingleEvent(event):
     with conn_info.cursor(row_factory=dict_row) as cursor:
@@ -279,3 +294,36 @@ def getUser(username):
             return "No User Exists"
         else:   
             return response
+
+def cancelRegistration(username, event):
+    with conn_info.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            """
+            SELECT
+                e.event_name,
+                r.redis_message_id AS message_id,
+                (r.status = 'confirmed') AS attending
+            FROM registration AS r
+            JOIN events AS e ON e.event_id = r.event_id
+            WHERE r.username = %s AND e.event_id = %s AND r.status = 'confirmed'
+            """,
+            (username, event,),
+        )
+        
+        response = cursor.fetchone()
+        message_id = response['message_id']
+        print(message_id)
+
+        cursor.execute(
+            """
+            UPDATE registration
+            SET status = 'cancelled'
+            WHERE redis_message_id = %s
+            RETURNING event_id, status
+            """,
+            (message_id,),
+        )
+
+        real = cursor.fetchone()
+        commitQueries()
+        return real

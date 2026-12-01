@@ -9,32 +9,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from proj_library import db_lib
 
-
-"""
-TEST 1: RETURN OF 3 EVENTS (SHOULD NEVER BE AN EMPTY EVENT DUE TO THE PROGRAM)
-
-TEST 2: REDIS IS DOWN
-
-TEST 3: VALID DATA EVENT
-
-TEST 4: DATABASE RAISES EXCEPTION
-
-TEST 5: REGISTRATION WORKS
-
-TEST 6: MISSING USERNAME
-
-TEST 7: AN EVENT IS FULL AND SOMEONE TRIES TO REGISTER
-
-TEST 8: USER IS ALREADY REGISTERED
-
-TEST 9: USER CAN REGISTER
-
-TEST 10: RETURNS APPROPRIATE ATTENDANCE FOR AN EVENT
-
-TEST 11: TEST THE RETURN OF DATA FROM THE DB
-"""
-
-#TEST 1
 def test_get_events():
     expected = [
         {
@@ -84,11 +58,9 @@ def test_get_single_event():
     assert result == expected
 
 def test_users_register():
-    # Get attendance before registering
     before = collector_lib.getSingleEvent(1)
     initial_count = before["registered_count"]
 
-    # Add registration request to Redis
     message_id = collector_lib.handleRequests({
         "username": "Avery Brooks",
         "event": 1
@@ -96,7 +68,6 @@ def test_users_register():
 
     assert message_id is not None
 
-    # Wait for processor to update PostgreSQL
     deadline = time.monotonic() + 10
 
     while time.monotonic() < deadline:
@@ -113,7 +84,6 @@ def test_users_register():
 
 
 def test_users_2nd_attempt():
-    # Add registration request to Redis
     message_id = collector_lib.handleRequests({
         "username": "Jordan Lee",
         "event": 1
@@ -185,7 +155,6 @@ def test_mass_register():
     assert after["registered_count"] == 16
 
 # TEST AN INVALID INPUT (USERNAME AND EVENT)
-# RUN A TEST TO CHECK MORE THAN CAPACITY REQUESTS RUNNING AT ONCE
 def test_false_event():
     event_id = 8
 
@@ -209,3 +178,36 @@ def test_false_user():
     })
 
     assert response == "No User Exists"
+
+# TEST THE REDIS BEING DOWN
+def test_redis_down():
+    message_id = collector_lib.handleRequests({
+        "username": "Avery Brooks",
+        "event": 2
+    })
+
+    assert message_id == "Redis Unavailable"
+
+# TEST AN INVALID TRANSACTION
+def test_transaction_failure():
+    username = "Morgan Patel"
+    message_id = "9999999999999-0"
+    event_id = 1
+    
+    def saved_outcome():
+        with db_lib.conn_info.transaction():
+            return db_lib.getReservationOutcome(message_id)
+
+    assert saved_outcome() is None, "Test ID already exists"
+
+    with pytest.raises(RuntimeError, match="Milestone 2: Failure after insert"):
+        db_lib.reserveEvent(username, event_id, message_id=message_id)
+
+    assert saved_outcome() is None, "The reservation was not rolled back"
+
+def test_deleting_registration():
+    response = collector_lib.removeRegistration({
+        "username": "Avery Brooks",
+        "event": 1
+    })
+    assert response == {"event_id": 1, "status": "cancelled"}

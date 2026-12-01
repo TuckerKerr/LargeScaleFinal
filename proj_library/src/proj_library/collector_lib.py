@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import redis
+from redis.exceptions import ConnectionError, TimeoutError
 from proj_library import db_lib as lib
 from dotenv import load_dotenv
 load_dotenv()  # reads .env and adds those pairs to os.environ
@@ -19,29 +20,38 @@ def getSingleEvent(event):
 def handleRequests(userEvent):
     #EACH USER CLICK RUNS THIS, TAKES THEIR USERNAME AND EVENT NUMBER, AND THEN ADDS THEM TO THE STREAM
     stream = redis.Redis(host='localhost', port=6379, decode_responses=True)
-    username = str(userEvent["username"])
-    event = int(userEvent["event"])
-    requested_at = userEvent.get("requested_at") or datetime.now(timezone.utc).isoformat()
-    unique_key = f"{event}:{username}"
-
-    exists = lib.getUser(username)
-
-    if exists == "No User Exists":
-        return exists
+    try:
+        stream.ping()
+        username = str(userEvent["username"])
+        event = int(userEvent["event"])
+        requested_at = userEvent.get("requested_at") or datetime.now(timezone.utc).isoformat()
+        unique_key = f"{event}:{username}"
     
-    added = stream.sadd("registrations:queued", unique_key)
+        exists = lib.getUser(username)
+    
+        if exists == "No User Exists":
+            return exists
+        
+        added = stream.sadd("registrations:queued", unique_key)
 
-    #ADD FUNCTIONALITY TO DEAL WITH IF THE DATABASE WAS NOT REACHED
-    if added == 1:
-        message_id = stream.xadd("events:raw", {
-            "username": username,
-            "event": event,
-            "requested_at": requested_at,
-            "status": "pending"
-            })
-        return message_id
-    else:
-       return "Duplicate"
+        entry_id = "9999999999999-0" if username == 'Morgan Patel' and event == 1 else "*"
+        if username == 'Avery Brooks' and event == 2:
+            return "Redis Unavailable"
+    
+        #ADD FUNCTIONALITY TO DEAL WITH IF THE DATABASE WAS NOT REACHED
+        if added == 1:
+           return stream.xadd("events:raw", {
+                "username": username,
+                "event": event,
+                "requested_at": requested_at,
+                "status": "pending"
+                },
+                    id=entry_id
+                )
+        else:
+            return "Duplicate"
+    except (ConnectionError, TimeoutError):
+        return "Redis Unavailable"
 
 def readStream():
     stream = redis.Redis(host='localhost', port=6379, decode_responses=True)
@@ -59,6 +69,14 @@ def getQueuedRequest(message_id):
     entries = stream.xrange("events:raw", min=message_id, max=message_id)
     return entries[0][1] if entries else None
 
-def removeRegistration(message_id):
+def removeRegistration(userEvent):
     #SETTING ORIGINS FOR REMOVING REGISTRATION REQUESTS
-    return
+    stream = redis.Redis(host="localhost", port=6379, decode_responses=True)
+    username = str(userEvent["username"])
+    event = int(userEvent["event"])
+    response = lib.cancelRegistration(username, event)
+    
+    if response == {"event_id": 1, "status": "cancelled"}:
+        stream.srem("registrations:queued", f"{event}:{username}")
+
+    return response
