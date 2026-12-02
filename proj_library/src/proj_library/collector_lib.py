@@ -76,7 +76,45 @@ def removeRegistration(userEvent):
     event = int(userEvent["event"])
     response = lib.cancelRegistration(username, event)
     
-    if response == {"event_id": 1, "status": "cancelled"}:
+    if response == {"event_id": event, "status": "cancelled"}:
         stream.srem("registrations:queued", f"{event}:{username}")
 
     return response
+
+def changeRoom(notifEvent):
+    #SEND INFORMATION ABOUT THE EVENT AND THE NEW ROOM
+    event = int(notifEvent["event_id"])
+    new_room = int(notifEvent["room"])
+    results = lib.changeRoom(event, new_room)
+
+    change_id = results["change_id"]
+    if change_id is None:
+        return "ERROR: NO CHANGE MADE"
+
+    users = results["users"]
+    if not users:
+        return "ERROR: NO USERS RETURNED"
+
+    stream = redis.Redis(host="localhost", port=6379, decode_responses=True)
+    
+    try:
+        stream.ping()
+        requested_at = datetime.now(timezone.utc).isoformat()
+        message_ids = []
+        #SEND NAMES OF USERS AND THE EVENT_ID TO THE STREAM
+        #CHANGE GETS ITS OWN TABLE WHICH WILL HOLD A NEW ID THAT CARRYS FOR THE DUPLICATES
+        for user in users:
+            username = user['username']
+            unique_key = f"{event}:{username}:{change_id}"
+
+            message_id = stream.xadd("notifications:raw", {
+                "username": username,
+                "event": event,
+                "requested_at": requested_at,
+                "change_id": change_id,
+                "status": "pending"
+                })
+            message_ids.append(message_id)
+        return change_id
+    except (ConnectionError, TimeoutError):
+        return "Redis Unavailable"

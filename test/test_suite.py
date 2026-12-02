@@ -205,9 +205,80 @@ def test_transaction_failure():
 
     assert saved_outcome() is None, "The reservation was not rolled back"
 
+@pytest.mark.order(after="test_users_register")
 def test_deleting_registration():
     response = collector_lib.removeRegistration({
         "username": "Avery Brooks",
         "event": 1
     })
     assert response == {"event_id": 1, "status": "cancelled"}
+
+def test_changing_room():
+    db = db_lib.conn_info
+    with db.transaction():
+        expected_users = db.execute(
+            """
+            SELECT COUNT(DISTINCT username)
+            FROM registration
+            WHERE event_id = %s AND status = 'confirmed'
+            """,
+            (1,),
+        ).fetchone()
+
+    result = collector_lib.changeRoom({
+        "event_id": 1,
+        "room": 1,
+    })
+
+    print(f"RESULT: {result}")
+
+    deadline = time.monotonic() + 10 
+
+    while time.monotonic() < deadline:
+       with db.transaction():
+        pending_users = db.execute(
+            """
+            SELECT COUNT(username)
+            FROM notify
+            WHERE change_id = %s AND status = 'delivered'
+            """,
+            (result,),
+        ).fetchone()
+
+        if pending_users == expected_users:
+            break
+
+        time.sleep(0.25)
+    else:
+        pytest.fail(f"Registration was not processed within 10 seconds. PENDING: {pending_users}, EXPECTED: {expected_users}")
+
+    assert pending_users == expected_users
+
+def test_room_failure():
+    event_id = 1
+    db = db_lib.conn_info
+    
+    def saved_outcome():
+        with db.transaction():
+            return db.execute(
+                """
+                SELECT e.room, e.capacity,
+                    (SELECT COUNT(*) FROM venue_changes c
+                    WHERE c.event_id = e.event_id),
+                    (SELECT COUNT(*) FROM notify n
+                    WHERE n.event_id = e.event_id)
+                FROM events e
+                WHERE e.event_id = %s
+                """,
+                (event_id,),
+            ).fetchone()
+
+    before = saved_outcome()
+    assert before is not None, "Test ID already exists"
+
+    with pytest.raises(RuntimeError, match="Milestone 3: Failure after insert"):
+        db_lib.changeRoom(event_id, 10)
+
+    after = saved_outcome()
+    print(f"Before: {before}\nAfter: {after}")
+    assert after == before, "Room, capacity, or notification records changed"

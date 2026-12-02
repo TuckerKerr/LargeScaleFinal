@@ -29,6 +29,7 @@ def createTables():
             event_id BIGSERIAL PRIMARY KEY,
             event_name VARCHAR(255) NOT NULL,
             campus VARCHAR(255) NOT NULL,
+            room INT NOT NULL,
             capacity INT NOT NULL,
             date TIMESTAMPTZ
         );
@@ -47,6 +48,26 @@ def createTables():
             rejection_reason TEXT,
             redis_message_id TEXT UNIQUE,
             CHECK ((status = 'rejected') = (rejection_reason IS NOT NULL))
+        );
+
+        CREATE TABLE venue_changes (
+            change_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            event_id BIGINT NOT NULL REFERENCES events(event_id),
+            old_room INTEGER,
+            new_room INTEGER NOT NULL,
+            changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+
+        CREATE TABLE IF NOT EXISTS notify (
+            notif_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            change_id BIGINT NOT NULL REFERENCES venue_changes(change_id),
+            event_id BIGINT NOT NULL REFERENCES events(event_id),
+            username VARCHAR(255) NOT NULL REFERENCES users(name),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed')),
+            delivered_at TIMESTAMPTZ,
+            redis_message_id TEXT UNIQUE,
+            failure_reason TEXT,
+            CONSTRAINT notify_change_recipient_unique UNIQUE (change_id, username)
         );
 
         CREATE VIEW events_north AS
@@ -69,6 +90,7 @@ def createProcedures():
                 event_id BIGINT,
                 event_name VARCHAR(255),
                 campus VARCHAR(255),
+                room INT,
                 capacity INTEGER,
                 registered_count BIGINT
             )
@@ -80,6 +102,7 @@ def createProcedures():
                     e.event_id,
                     e.event_name,
                     e.campus,
+                    e.room,
                     e.capacity,
                     COUNT(DISTINCT r.username)
                 FROM events AS e
@@ -145,15 +168,39 @@ def createProcedures():
             );
         END;
         $$;
+
+        CREATE OR REPLACE PROCEDURE save_notification(
+            p_change_id BIGINT,
+            p_username VARCHAR,
+            p_changed_at TIMESTAMPTZ,
+            p_status TEXT,
+            p_redis_message_id TEXT,
+            p_failure_reason TEXT
+        )
+        LANGUAGE plpgsql
+        AS $$
+        BEGIN
+            UPDATE notify
+            SET delivered_at = CASE
+                    WHEN p_status = 'delivered' THEN COALESCE(p_changed_at, now())
+                END,
+                redis_message_id = p_redis_message_id,
+                failure_reason = p_failure_reason,
+                status = p_status
+            WHERE change_id = p_change_id
+            AND username = p_username
+            AND status = 'pending';
+        END;
+        $$;
     """)
     return
 
 def insertEvents():
     conn_info.execute("""
         INSERT INTO events(event_name, campus, capacity, date) VALUES
-            ('San Francisco 49ers Fan Watch Party', 'North Campus', 49, '2026-12-06 16:25:00-05:00'),
-            ('Miami Heat Fan Watch Party', 'South Campus', 30, '2026-12-09 19:30:00-05:00'),
-            ('WWE History Night: Ric Flair Career Discussion', 'North Campus', 16, '2026-12-11 18:00:00-05:00');
+            ('San Francisco 49ers Fan Watch Party', 'North Campus', 1,  49, '2026-12-06 16:25:00-05:00'),
+            ('Miami Heat Fan Watch Party', 'South Campus', 8, 30,  '2026-12-09 19:30:00-05:00'),
+            ('WWE History Night: Ric Flair Career Discussion', 'North Campus', 2, 16, '2026-12-11 18:00:00-05:00');
 
     """)
     return
@@ -259,6 +306,7 @@ def getEventsForAttendee(username):
                     AND r.status = 'confirmed'
                 ) AS already_registered
             FROM check_attendance() AS e
+            JOIN events as venue on venue.event_id = e.event_id
             ORDER BY e.event_id;
             """,
             (username,),
@@ -311,14 +359,15 @@ def cancelRegistration(username, event):
         )
         
         response = cursor.fetchone()
-        message_id = response['message_id']
-        print(message_id)
+        if response is None:
+            return None
+        message_id = response["message_id"]
 
         cursor.execute(
             """
             UPDATE registration
             SET status = 'cancelled'
-            WHERE redis_message_id = %s
+            WHERE redis_message_id = %s AND status = 'confirmed'
             RETURNING event_id, status
             """,
             (message_id,),
@@ -327,3 +376,106 @@ def cancelRegistration(username, event):
         real = cursor.fetchone()
         commitQueries()
         return real
+
+def changeRoom(event_id, room):
+    #CHANGE THE EVENT ROOM NUMBER
+    with conn_info.transaction(), conn_info.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            """
+            SELECT room FROM events WHERE event_id = %s FOR UPDATE
+            """,
+            (event_id,),
+        )
+        event = cursor.fetchone()
+
+        if event is None:
+            raise ValueError(f"Event {event_id} does not exist")
+
+        old_room = event["room"]
+
+        if old_room == room:
+            raise ValueError(f"Room did not change")
+
+        cursor.execute(
+            """
+            UPDATE events SET room = %s WHERE event_id = %s
+            """,
+            (room, event_id,),
+        )
+
+        cursor.execute(
+            """
+            INSERT INTO venue_changes (event_id, old_room, new_room)
+            VALUES (%s, %s, %s)
+            RETURNING change_id
+            """,
+            (event_id, old_room, room),
+        )
+        change_id = cursor.fetchone()["change_id"]
+
+        #WHEN CHANGED, PUSH BACK A LIST OF ALL USERS WHO WERE REGISTERED TO THAT EVENT
+        cursor.execute(
+            """
+            INSERT into notify (change_id, event_id, username)
+            SELECT DISTINCT %s, r.event_id, r.username
+            FROM registration as r
+            WHERE r.event_id = %s
+            AND r.status = 'confirmed'
+            RETURNING username
+            """,
+            (change_id, event_id,),
+        )
+        users = cursor.fetchall()
+
+        if room == 10:
+            raise RuntimeError("Milestone 3: Failure after insert")
+
+        print(f"Change ID: {change_id}, USERS: {users}")
+
+        return {
+            "change_id": change_id,
+            "users": users
+        }
+        
+
+def notifyUser(username, message_id=None, change_id=None):
+    #SEND NOTIFICATION INFORMATION TO THE DATABASE
+    #IF SENT PROPERLY, MARK AS DELIVERED
+    change_id = int(change_id)
+    print(f"PRINTING FROM NOTIFY: CHANGE ID: {change_id}")
+    with conn_info.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            """
+            SELECT status
+            FROM notify
+            WHERE change_id = %s AND username = %s
+            FOR UPDATE
+            """,
+            (change_id, username),
+        )
+        recipient = cursor.fetchone()
+
+        if recipient is None:
+            return "missing_recipient"
+        if recipient["status"] == "delivered":
+            return "already_delivered"
+        if recipient["status"] != "pending":
+            return recipient["status"]
+
+        cursor.execute("""
+            CALL save_notification(%s, %s, %s, %s, %s, %s)
+        """, (change_id, username, None, "delivered", message_id, None))
+    commitQueries()
+    return {"Message ID": change_id, "Status": "delivered"}
+
+def getPendingNotifs():
+    with conn_info.transaction(), conn_info.cursor() as cursor:
+        cursor.execute(
+        """
+            SELECT change_id, username 
+            FROM notify
+            WHERE status != 'delivered'
+            order by change_id
+            """
+        )
+        return cursor.fetchall()

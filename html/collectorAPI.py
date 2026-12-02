@@ -101,6 +101,31 @@ def reserve_event():
             "requested_at": requested_at
         }), 503
 
+@app.post("/api/reservations/cancel")
+def cancel_reservation():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON request"}), 400
+
+    username = data.get("username")
+    event_id = data.get("eventId")
+    if not isinstance(username, str) or not username.strip():
+        return jsonify({"error": "Username is required"}), 400
+    if type(event_id) is not int or event_id <= 0:
+        return jsonify({"error": "Invalid event ID"}), 400
+
+    try:
+        outcome = lib.removeRegistration({"username": username, "event": event_id})
+    except Exception:
+        app.logger.exception("Error cancelling registration")
+        return jsonify({"error": "Unable to complete cancellation"}), 503
+
+    if outcome is None:
+        return jsonify({"error": "No confirmed reservation to cancel"}), 404
+
+    return jsonify(outcome), 200
+
+
 @app.get("/api/reservations/<request_id>")
 def get_reservation(request_id):
     if re.fullmatch(r"[0-9]{1,20}-[0-9]{1,20}", request_id) is None or any(

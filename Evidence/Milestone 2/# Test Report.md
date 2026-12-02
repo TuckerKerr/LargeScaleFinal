@@ -274,3 +274,185 @@ AND event_id = 1;
 1	"Avery Brooks"	"confirmed"	"1796148709401-0"
 1	"Avery Brooks"	"rejected"	"1796148902107-0"
 ```
+
+## Registration Cancellation
+
+### Beginning
+
+First, I had to make sure that there was a registration in an event that I could prove was in and I would be able to remove. After making sure of that, I ran my deletion.
+
+### Procedure
+
+```bash
+py -3.13 -m pytest test/test_suite.py -k test_deleting_registration -vv
+```
+
+### Result
+
+The result was that the database changed where the users request was now cancelled and the stream no longer had the previous request as if it stayed, it would be counted as a duplicate submission.
+
+### Evidence
+
+```bash
+SELECT * FROM registration 
+WHERE username = 'Avery Brooks' 
+AND status = 'cancelled'
+
+
+37	3	"Avery Brooks"	"2026-12-02 08:10:58.15138-05"	"cancelled"		"1796217058156-2"
+```
+
+### T10 - Cancel One Confirmed Reservation
+
+#### Beginning
+
+Avery is registered for an event
+
+#### Procedure
+
+Click cancel registration and check the reservation in the database
+
+#### Result
+
+The row is now cancelled and the availability goes up by one
+
+### T11 - Repeat and overlap cancellation requests
+
+#### Beginning
+
+Avery is registered for an event
+
+#### Procedure
+
+There are two requests for cancellation sent at the same time
+
+#### Result
+
+Only one of the requests changes the row while the other doesn't do anything. Exactly one seat is returned.
+
+### T12 - Cancel while someone else requests the last seat
+
+#### Beginning
+
+Avery is in an event that is full and Morgan doesn't have the registration
+
+#### Procedure
+
+Overlap the cancellation with Morgans registration request
+
+#### Result
+
+If Morgans request goes before Avery, she will not get a seat as the cancellation was not finished but if her request goes after Avery, she will get the seat
+
+### T13 - Cancel an unknown reservation
+
+#### Beginning
+
+Request to cancel an unknown request/registration
+
+#### Procedure
+
+Attempt to cancel a request that does not exist
+
+#### Result
+
+Availability does not change and the request does not make any changes
+
+### T14 - Inject a cancellation failure and retry
+
+#### Beginning
+
+Avery is registered for an event
+
+#### Procedure
+
+Raise an error before the commit but after the update, confirm the rollback
+
+#### Result
+
+Avery is still confirmed and the availability is the same as before. Once retried, the availability decreases upon the successful request
+
+
+### N01 - Normal Venue Change
+
+#### Beginning
+
+A user is registered in an event and the event changes rooms
+
+#### Procedure
+
+```bash
+py -3.13 -m pytest test/test_suite.py -k test_changing_room -vv
+```
+
+#### Result
+
+The event changes rooms and a notification is sent to users
+
+### N02 - Worker Stopped, then restarted
+
+#### Beginning
+
+A user is registered in an event and the event changes rooms while there is a failure put into the system
+
+#### Procedure
+
+```bash
+py -3.13 -m pytest test/test_suite.py -k test_room_failure -vv
+```
+
+#### Result
+
+The system does not put the change into the database or send a notification
+
+### N03 - Publishing Failure
+
+#### Beginning
+
+First I needed either a pending or failed publishing of the notification. Either turning off the redis stream or physically having the packet be failed would produce this.
+
+#### Procedure
+
+Turn on the stream back on and watch the process read from the database and begin to send out the notifications
+
+#### Result
+
+The notification gets published/sent out
+
+### N04 - Duplicate processing (what that mean?)
+
+#### Beginning
+
+
+
+#### Procedure
+
+
+
+#### Result
+
+
+
+### N05 - Second Legitimate Move
+
+#### Beginning
+
+Go from one move to another
+
+#### Procedure
+
+I ran this command again but changed the new room for both runs
+
+```bash
+py -3.13 -m pytest test/test_suite.py -k test_changing_room -vv
+```
+
+#### Result
+
+The notifications got sent twice with a different change_id to prove that the notifications were different
+
+## Incident Investigation
+
+
+
+## Replication Experiment

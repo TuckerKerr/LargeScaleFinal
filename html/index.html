@@ -368,7 +368,8 @@
         title.textContent = event.name ?? event.event_name ?? "Untitled event";
         const campus = document.createElement("div");
         campus.className = "campus";
-        campus.textContent = event.campus ?? "Campus not specified";
+        const campusName = event.campus ?? "Campus not specified";
+        campus.textContent = event.room == null ? campusName : `${campusName} -- Room ${event.room}`;
         const counts = document.createElement("div");
         counts.className = "counts";
         const going = document.createElement("strong");
@@ -396,13 +397,13 @@
         button.className = "primary";
         button.type = "button";
         button.textContent = alreadyRegistered
-          ? "Already Registered"
+          ? "Cancel Registration"
           : full
             ? "Event Full"
             : pending
               ? "Request Pending"
               : "Register";
-        button.disabled = alreadyRegistered || full || pending || id == null;
+        button.disabled = id == null || (!alreadyRegistered && (full || pending));
         const notice = document.createElement("div");
         notice.className = "notice";
         notice.setAttribute("role", "status");
@@ -413,11 +414,12 @@
         }
         button.addEventListener("click", async () => {
           button.disabled = true;
-          button.textContent = "Submitting…";
+          button.textContent = alreadyRegistered ? "Cancelling…" : "Submitting…";
           notice.className = "notice";
           notice.textContent = "";
           try {
-            const response = await fetch(`${API_BASE}/api/reservations`, {
+            const path = alreadyRegistered ? "/api/reservations/cancel" : "/api/reservations";
+            const response = await fetch(`${API_BASE}${path}`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               credentials: "include",
@@ -436,6 +438,14 @@
                     ? "Registration already submitted."
                     : `HTTP ${response.status}`),
               );
+            if (alreadyRegistered) {
+              if (result.status !== "cancelled") {
+                throw new Error("Cancellation could not be verified.");
+              }
+              pendingRequests.delete(String(id));
+              await loadEvents();
+              return;
+            }
             if (result.status === "confirmed") {
               notice.className = "notice success";
               notice.textContent = "Registration confirmed.";
@@ -450,7 +460,7 @@
             notice.className = "notice error";
             notice.textContent = error.message || "Could not submit request.";
             button.disabled = false;
-            button.textContent = "Register";
+            button.textContent = alreadyRegistered ? "Cancel Registration" : "Register";
           }
         });
         bottom.append(button, notice);

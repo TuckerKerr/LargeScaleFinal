@@ -1,4 +1,4 @@
-﻿# Message Contract
+# Message Contract
 
 ## Client -> API
 
@@ -105,6 +105,38 @@ The processor saves the result in PostgreSQL. The API looks up that result by Re
 | `requested_at` | SQL timestamptz or Redis string | Timestamp returned by the status endpoint as an ISO 8601 string or null | Yes in successful lookup responses, nullable |
 
 The browser currently displays the queued state and retains `requestId` in memory. The status endpoint is available for direct calls. The browser does not yet poll it.
+
+## Cancellation
+
+### Client -> API
+
+The client sends a JSON object to `POST /api/reservations/cancel` when the attendee clicks **Cancel Registration**.
+
+| Field | Data | Description | Needed |
+| --- | --- | --- | --- |
+| `username` | JSON string | Fictional attendee name. Must contain a non-whitespace character. | Yes |
+| `eventId` | JSON integer | ID of the event with the confirmed reservation. Must be greater than zero. | Yes |
+
+### API -> Client
+
+| Field | Data | Description | Needed |
+| --- | --- | --- | --- |
+| `event_id` | JSON integer | Event whose confirmed reservation was cancelled | Yes on HTTP 200 |
+| `status` | JSON string | `cancelled` after the cancellation call succeeds | Yes on HTTP 200 |
+| `error` | JSON string | Invalid input (400), no confirmed reservation to cancel (404), or cancellation could not be completed (503) | Yes on error |
+
+The browser displays **Cancelling…** while waiting. After a successful response with `status: "cancelled"`, it refreshes the event cards. The existing reservation status endpoint can also return `cancelled` when called with the original request ID.
+
+### API -> PostgreSQL and Redis
+
+| Field | Data | Description | Needed |
+| --- | --- | --- | --- |
+| `username`, `event_id` | SQL varchar, integer | Used to find the attendee's confirmed reservation | Yes |
+| `redis_message_id` | SQL text | Original request ID used to update the confirmed row and retained for status lookup and replay detection | Yes for this update |
+| `status` | SQL text | Changes from `confirmed` to `cancelled`. Attendance counts only confirmed rows. | Yes |
+| Attendee/event key | Redis string, `<event>:<username>` | Removed from `registrations:queued` with `SREM` after the database commit | After a successful status change |
+
+Cancellation runs synchronously in the API. The original stream entry and PostgreSQL row are retained. Because PostgreSQL commits before Redis cleanup, a Redis failure can leave the seat cancelled and the duplicate marker in place, even if the API returns 503. The cancel endpoint currently identifies the reservation by attendee and event. It does not issue a separate cancellation request ID.
 
 ## Trace One Request
 
