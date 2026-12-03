@@ -20,6 +20,10 @@ def insertData():
     while True:
         results = r.xread(streams={"notifications:raw": last_id}, count=10, block=10000,)
 
+        if not results:
+            recoverPendingNotifs()
+            continue
+
         for stream_name, events in results:
             for message_id, user in events:
                 username = user["username"]
