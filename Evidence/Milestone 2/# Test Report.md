@@ -419,25 +419,25 @@ Turn on the stream back on and watch the process read from the database and begi
 
 The notification gets published/sent out
 
-### N04 - Duplicate processing (what that mean?)
+### N04 - Duplicate processing
 
 #### Beginning
 
-
+Send a request for sending a notification twice
 
 #### Procedure
 
-
+The system reads it through and the database checks it, it sees that it has already been delivered and does not call the procedure again
 
 #### Result
 
-
+The duplicate does not go into the system
 
 ### N05 - Second Legitimate Move
 
 #### Beginning
 
-Go from one move to another
+Go from one room to another after a move
 
 #### Procedure
 
@@ -451,8 +451,42 @@ py -3.13 -m pytest test/test_suite.py -k test_changing_room -vv
 
 The notifications got sent twice with a different change_id to prove that the notifications were different
 
-## Incident Investigation
+## Incident Investigation - Heat Capacity Dispute
 
+### Timeline
 
+The Miami Heat Event had 30 amounts of seats left and 35 requests happening simultaneously. The first 30 requests went through while the last 5 requests were rejected and labeled as "event_full"
+
+### Connecting Evidence
+
+I used request IDs to match the API responses as well as redis entries, processor logs, and postgreSQL rows. The database and front end both showed before confirmed seats and after when there were 0 seats left
+
+### Explain the Failure
+
+If all of the requests went in at the same time, they would have both tried to grab the seat and even possibly take more seats then available
+
+### Correct Behavior
+
+My processor puts the requests into a queue as well as locks the events row while checking the capacity and eventually saving the result. The first 30 took the seats and the last 5 checked and saw that the event was full and were rejected.
 
 ## Replication Experiment
+
+### Replica
+
+| Stage | Primary | Replica |
+|-------|---------|---------|
+| Before Disconnection | room-8 | room-8 |
+| Replica Disconnected with Updated Primary | room-12 | room-8 |
+| Replica Reconnected | room-12 | room-12 |
+
+### Lag
+
+The lag is determined by how long it takes for the replica to apply the primary changes and writes. For example, during the test, the replica was behind by one update.
+
+### Stale Reads
+
+The stale read happened when the replica returned a room of 8 while the primary was updated to 12. The replica was out of date and still read the old data.
+
+### Loss of writes
+
+If the primary stream was lost before the replica was able to catch up, there could be a loss of data that could go unrecovered. 

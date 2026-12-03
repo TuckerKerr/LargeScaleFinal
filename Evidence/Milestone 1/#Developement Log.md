@@ -7,4 +7,5 @@
 | 11/23/26 | Implemented Redis Stream, Collector, API, and Processor | N/A | Pushed test data through the entire pipeline |
 | 11/23/26 | Implement System testing | Redis stream issues with duplication requests | Verified that requests would be denied  |
 | 11/24/26 | Implement data specificity with requests of reservations | Had to rebuild a few database functions and tables | Checked tables and functions to make sure they worked and had the correct data |
-| 12/1/26 | Implement request cancellation | Ran tests after a user had registered for an event where they also removed their request. Double checked with the database and the stream |
+| 12/1/26 | Implement request cancellation | The system needed to allow for cancelling request | Ran tests after a user had registered for an event where they also removed their request. Double checked with the database and the stream |
+| 12/2/26 | Implement room change and notification system | The system needed to allow for room changes | Ran tests after a user had registered for an event where the events room was changed. Checked the stream id throughout the stream and confirmed that the notifications were pushed |

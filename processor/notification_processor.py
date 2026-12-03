@@ -27,10 +27,7 @@ def insertData():
 
                 try:
                     outcome = lib.notifyUser(username, message_id, change_id)
-                    status = outcome["Status"]
-                    if status != "delivered":
-                        recoverPendingNotifs()
-                    # IF SOMETHING WRONG HAPPENED, NOTIFY
+                    status = outcome["Status"] if isinstance(outcome, dict) else outcome
                     
                     print(
                         f"request_id={message_id} status={status}"
