@@ -6,7 +6,7 @@ In order to run the project you will want to set up your environment and make su
 
 To install them, you simply have to set up the environment and install the library I have built
 ```bash
-py -3.13 -m venve .venv
+py -3.13 -m venv .venv
 .\.venve\Scripts\Activate.ps1
 py -3.13 -m pip install flask 'psycopg[binary]' redis python-dotenv pytest hypothesis
 py -3.13 -m pip install -e ./proj_library/
@@ -19,6 +19,8 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 
 ## Docker
 You will then want to set up your docker containers
+
+` NOTE, PLEASE CREATE A .env FILE BEFORE STARTING YOUR DOCKER HOLDING ALL OF YOUR CREDS AS SEEN IN Database`
 
 ```bash
 docker compose config --services
@@ -64,6 +66,13 @@ py -3.13 processor/processor.py
 To run the program you can either load the webpage at 
 ```bash
 https://127.0.0.1:5000/
+```
+
+### Terminal 4
+To run the program you can either load the webpage at 
+```bash
+.\.venv\Scripts\Activate.ps1
+py -3.13 processor/notification_processor.py
 ```
 
 or if you do not want to see visually, you can also run the test suite which will take care of all of the data implementation and run the different types of tests that are needed to make sure everything runs smoothly and correctly
